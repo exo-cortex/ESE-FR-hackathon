@@ -6,6 +6,7 @@
 use cortex_m::asm::wfi;
 use embassy_executor::Spawner;
 use embassy_rp::{bind_interrupts, i2c, peripherals::I2C0};
+use embassy_time::Timer;
 
 use ese_2026_firmware::bme690;
 
@@ -31,9 +32,21 @@ async fn main(_spawner: Spawner) {
     let i2c = i2c::I2c::new(p.I2C0, scl, sda, Irqs, i2c::Config::default());
 
     let mut bme = bme690::BME690::new(i2c);
+
     bme.init().await;
 
+    // let meassurement = bme.measure(50).await.unwrap();
+
+    // info!("temp: {}", &meassurement.temperature_celsius());
+    // info!("temp: {}", &meassurement.raw_temperature());
+
     loop {
-        wfi();
+        // wfi();
+        let meassurement = bme.measure(50).await.unwrap();
+
+        info!("temp: {}", &meassurement.temperature_celsius());
+        info!("temp: {}", &meassurement.raw_temperature());
+
+        Timer::after_millis(1000).await;
     }
 }
