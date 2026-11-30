@@ -30,6 +30,10 @@ ssd1306 = { version = "0.10.0", features = ["async"] }
 # Embedded no_std graphics framework
 embedded-graphics = { version = "0.8.2", features = ["defmt"] }
 
+# Synchronization between tasks
+embassy-sync = { version = "0.8.0", features = ["defmt"] }
+heapless = "0.9.4"
+
 # Overwriting the published crate versions from crates.io with a specific commit from the git repo
 # Background: embassy has some huge crates because it builds hardware abstraction layers (HALs) for
 # hundreds of different microcontrollers. Generating the documentation alone generates big load on
@@ -40,3 +44,4 @@ embedded-graphics = { version = "0.8.2", features = ["defmt"] }
 embassy-rp = { git = "https://github.com/embassy-rs/embassy.git", rev = "2b69fd062148e2b1ec678b04b01499c1af5fd39e"}
 embassy-executor = { git = "https://github.com/embassy-rs/embassy.git", rev = "2b69fd062148e2b1ec678b04b01499c1af5fd39e"}
 embassy-time = { git = "https://github.com/embassy-rs/embassy.git", rev = "2b69fd062148e2b1ec678b04b01499c1af5fd39e"}
+embassy-sync = { git = "https://github.com/embassy-rs/embassy.git", rev = "2b69fd062148e2b1ec678b04b01499c1af5fd39e"}

@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use cortex_m::asm::wfi;
+// use cortex_m::asm::wfi;
 use embassy_executor::Spawner;
 use embassy_rp::{bind_interrupts, i2c, peripherals::I2C0};
 use embassy_time::Timer;
@@ -35,17 +35,14 @@ async fn main(_spawner: Spawner) {
 
     bme.init().await;
 
-    // let meassurement = bme.measure(50).await.unwrap();
-
-    // info!("temp: {}", &meassurement.temperature_celsius());
-    // info!("temp: {}", &meassurement.raw_temperature());
-
     loop {
         // wfi();
         let meassurement = bme.measure(50).await.unwrap();
 
         info!("temp: {}", &meassurement.temperature_celsius());
-        info!("temp: {}", &meassurement.raw_temperature());
+        info!("humidity: {} %", &meassurement.humidity_percent());
+        info!("pressure: {} hpa/mbar", &meassurement.pressure_hpa());
+        // info!("gas_resistance: {}", &meassurement.gas_resistance_ohms()); // Wrong value, 
 
         Timer::after_millis(1000).await;
     }
