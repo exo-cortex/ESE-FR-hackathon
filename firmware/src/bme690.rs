@@ -1,15 +1,233 @@
-//! A minimal driver skeleton for the Bosch BME690 gas sensor.
-//!
-//! Refer to the datasheet for more info
-//! <https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme690-ds001.pdf>
-//!
-//! There are also drivers around for the BME680, which is quite similar.
-//! You might get some inspiration from there
-//! e.g. <https://github.com/embedded-drivers/embedded-drivers/blob/main/bme680/src/lib.rs>
+/***********************************************************************/
+/* INCLUDES                                                            */
+/***********************************************************************/
 
 use defmt::info;
 use embedded_hal_async::delay::DelayNs;
 use embassy_time::Timer;
+
+/***********************************************************************/
+/* DEFINES                                                             */
+/***********************************************************************/
+
+/***********************************************************************/
+/* TYPES                                                               */
+/***********************************************************************/
+
+/// One compensated measurement.
+///
+/// The `raw_*` accessors return the ADC values exactly as they appeared in the
+/// sensor's measurement field. The public fields hold Bosch's integer
+/// compensation results, so integer-only users never have to touch floating
+/// point; the `f32` accessors are a convenience with a single conversion at the
+/// end.
+#[derive(Debug, Clone, Copy)]
+pub struct Measurements {
+    raw_temperature: u32,
+    // raw_pressure: u32,
+    // raw_humidity: u16,
+    // raw_gas_resistance: u16,
+    // gas_range: u8,
+    /// Compensated temperature in hundredths of a degree Celsius.
+    pub temperature: i32,
+    // /// Compensated pressure in pascal.
+    // pub pressure: u32,
+    // /// Compensated relative humidity in thousandths of a percent.
+    // pub humidity: u32,
+    // /// Compensated gas resistance in ohms. Bosch's `gasm_valid` flag says
+    // /// whether this value is meaningful; the resistance also drifts and needs
+    // /// burn-in, so treat it as a relative air-quality signal, not a calibrated
+    // /// reading.
+    // pub gas_resistance: u32,
+    // /// Bosch `gasm_valid`: the gas measurement completed.
+    // pub gas_valid: bool,
+    // /// Bosch `heat_stab`: the gas heater reached its set point, so
+    // /// `gas_resistance` is trustworthy.
+    // pub heat_stable: bool,
+}
+
+impl Measurements {
+    /// Compensated temperature in degrees Celsius.
+    pub fn temperature_celsius(&self) -> f32 {
+        self.temperature as f32 / 100.0
+    }
+
+    // /// Compensated pressure in pascal.
+    // pub fn pressure_pa(&self) -> u32 {
+    //     self.pressure
+    // }
+
+    // /// Compensated pressure in hectopascal.
+    // pub fn pressure_hpa(&self) -> f32 {
+    //     self.pressure as f32 / 100.0
+    // }
+
+    // /// Compensated relative humidity in percent.
+    // pub fn humidity_percent(&self) -> f32 {
+    //     self.humidity as f32 / 1000.0
+    // }
+
+    // /// Compensated gas resistance in ohms.
+    // pub fn gas_resistance_ohms(&self) -> f32 {
+    //     self.gas_resistance as f32
+    // }
+
+    /// Raw 20-bit temperature ADC value.
+    pub fn raw_temperature(&self) -> u32 {
+        self.raw_temperature
+    }
+
+    // /// Raw 20-bit pressure ADC value.
+    // pub fn raw_pressure(&self) -> u32 {
+    //     self.raw_pressure
+    // }
+
+    // /// Raw 16-bit humidity ADC value.
+    // pub fn raw_humidity(&self) -> u16 {
+    //     self.raw_humidity
+    // }
+
+    // /// Raw 10-bit gas resistance ADC value.
+    // pub fn raw_gas_resistance(&self) -> u16 {
+    //     self.raw_gas_resistance
+    // }
+
+    // /// Gas range index (0..=15) used to interpret [`Self::raw_gas_resistance`].
+    // pub fn gas_range(&self) -> u8 {
+    //     self.gas_range
+    // }
+}
+
+/// Errors returned by the BME680 driver.
+#[derive(Debug)]
+pub enum Error<E> {
+    /// Error from the underlying I2C bus.
+    Bus(E),
+    /// The chip ID register (`0xD0`) did not read [`CHIP_ID`]. The payload is
+    /// the value that was read.
+    InvalidDevice(u8),
+    /// A measurement was requested before the calibration data had been read.
+    /// Call `init` first.
+    NotCalibrated,
+    /// The sensor did not report a new measurement within the driver's polling
+    /// limit.
+    Timeout,
+}
+
+/// Calibration coefficients, named after Bosch's `struct bme68x_calib_data`.
+///
+/// All fields are public so that a calibration image read elsewhere can be fed
+/// to the compensation functions, but normal use only requires [`BME680::init`]
+/// to read them from the device.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CalibrationData {
+    /// Temperature coefficient 1.
+    pub par_t1: u16,
+    /// Temperature coefficient 2.
+    pub par_t2: i16,
+    /// Temperature coefficient 3.
+    pub par_t3: i8,
+    /// Pressure coefficient 1.
+    pub par_p1: u16,
+    /// Pressure coefficient 2.
+    pub par_p2: i16,
+    /// Pressure coefficient 3.
+    pub par_p3: i8,
+    /// Pressure coefficient 4.
+    pub par_p4: i16,
+    /// Pressure coefficient 5.
+    pub par_p5: i16,
+    /// Pressure coefficient 6.
+    pub par_p6: i8,
+    /// Pressure coefficient 7.
+    pub par_p7: i8,
+    /// Pressure coefficient 8.
+    pub par_p8: i16,
+    /// Pressure coefficient 9.
+    pub par_p9: i16,
+    /// Pressure coefficient 10.
+    pub par_p10: u8,
+    /// Humidity coefficient 1.
+    pub par_h1: u16,
+    /// Humidity coefficient 2.
+    pub par_h2: u16,
+    /// Humidity coefficient 3.
+    pub par_h3: i8,
+    /// Humidity coefficient 4.
+    pub par_h4: i8,
+    /// Humidity coefficient 5.
+    pub par_h5: i8,
+    /// Humidity coefficient 6.
+    pub par_h6: u8,
+    /// Humidity coefficient 7.
+    pub par_h7: i8,
+    /// Gas heater coefficient 1.
+    pub par_gh1: i8,
+    /// Gas heater coefficient 2.
+    pub par_gh2: i16,
+    /// Gas heater coefficient 3.
+    pub par_gh3: i8,
+    /// Heater resistance range.
+    pub res_heat_range: u8,
+    /// Heater resistance correction value.
+    pub res_heat_val: i8,
+    /// Gas range switching error. Bosch parses this as a **signed** value.
+    pub range_sw_err: i8,
+}
+
+impl CalibrationData {
+    /// Placeholder used until `init` reads the real values from the device.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Decode the three calibration blocks exactly as Bosch's `get_calib_data`.
+    ///
+    /// `raw` is the concatenation of block 1 (`0x8A..=0xA0`), block 2
+    /// (`0xE1..=0xEE`) and block 3 (`0x00..=0x04`).
+    fn from_raw(raw: &[u8; regs::CALIBRATION_LEN]) -> Self {
+        Self {
+            par_t1: u16::from_le_bytes([raw[31], raw[32]]),
+            par_t2: i16::from_le_bytes([raw[0], raw[1]]),
+            par_t3: raw[2] as i8,
+            par_p1: u16::from_le_bytes([raw[4], raw[5]]),
+            par_p2: i16::from_le_bytes([raw[6], raw[7]]),
+            par_p3: raw[8] as i8,
+            par_p4: i16::from_le_bytes([raw[10], raw[11]]),
+            par_p5: i16::from_le_bytes([raw[12], raw[13]]),
+            par_p6: raw[15] as i8,
+            par_p7: raw[14] as i8,
+            par_p8: i16::from_le_bytes([raw[18], raw[19]]),
+            par_p9: i16::from_le_bytes([raw[20], raw[21]]),
+            par_p10: raw[22],
+            // par_h1 lives in the low nibble of 0xE2 and the whole of 0xE3,
+            // par_h2 in the high nibble of 0xE2 and the whole of 0xE1.
+            par_h1: ((raw[25] as u16) << 4) | (raw[24] as u16 & 0x0F),
+            par_h2: ((raw[23] as u16) << 4) | (raw[24] as u16 >> 4),
+            par_h3: raw[26] as i8,
+            par_h4: raw[27] as i8,
+            par_h5: raw[28] as i8,
+            par_h6: raw[29],
+            par_h7: raw[30] as i8,
+            par_gh1: raw[35] as i8,
+            par_gh2: i16::from_le_bytes([raw[33], raw[34]]),
+            par_gh3: raw[36] as i8,
+            res_heat_range: (raw[39] & 0x30) / 16,
+            res_heat_val: raw[37] as i8,
+            range_sw_err: ((raw[41] & 0xF0) as i8) / 16,
+        }
+    }
+}
+
+impl<E> From<E> for Error<E> {
+    fn from(error: E) -> Self {
+        Error::Bus(error)
+    }
+}
+
+/***********************************************************************/
+/* GLOBAL CONSTANTS                                                    */
+/***********************************************************************/
 
 /// 7-bit I2C address, SDO is HIGH
 pub const ADDRESS: u8 = 0x77;
@@ -83,115 +301,24 @@ pub mod regs {
     pub const FIELD_LEN: usize = 17;
 }
 
-/// Calibration coefficients, named after Bosch's `struct bme68x_calib_data`.
-///
-/// All fields are public so that a calibration image read elsewhere can be fed
-/// to the compensation functions, but normal use only requires [`BME680::init`]
-/// to read them from the device.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct CalibrationData {
-    /// Temperature coefficient 1.
-    pub par_t1: u16,
-    /// Temperature coefficient 2.
-    pub par_t2: i16,
-    /// Temperature coefficient 3.
-    pub par_t3: i8,
-    /// Pressure coefficient 1.
-    pub par_p1: u16,
-    /// Pressure coefficient 2.
-    pub par_p2: i16,
-    /// Pressure coefficient 3.
-    pub par_p3: i8,
-    /// Pressure coefficient 4.
-    pub par_p4: i16,
-    /// Pressure coefficient 5.
-    pub par_p5: i16,
-    /// Pressure coefficient 6.
-    pub par_p6: i8,
-    /// Pressure coefficient 7.
-    pub par_p7: i8,
-    /// Pressure coefficient 8.
-    pub par_p8: i16,
-    /// Pressure coefficient 9.
-    pub par_p9: i16,
-    /// Pressure coefficient 10.
-    pub par_p10: u8,
-    /// Humidity coefficient 1.
-    pub par_h1: u16,
-    /// Humidity coefficient 2.
-    pub par_h2: u16,
-    /// Humidity coefficient 3.
-    pub par_h3: i8,
-    /// Humidity coefficient 4.
-    pub par_h4: i8,
-    /// Humidity coefficient 5.
-    pub par_h5: i8,
-    /// Humidity coefficient 6.
-    pub par_h6: u8,
-    /// Humidity coefficient 7.
-    pub par_h7: i8,
-    /// Gas heater coefficient 1.
-    pub par_gh1: i8,
-    /// Gas heater coefficient 2.
-    pub par_gh2: i16,
-    /// Gas heater coefficient 3.
-    pub par_gh3: i8,
-    /// Heater resistance range.
-    pub res_heat_range: u8,
-    /// Heater resistance correction value.
-    pub res_heat_val: i8,
-    /// Gas range switching error. Bosch parses this as a **signed** value.
-    pub range_sw_err: i8,
-}
-
 /// Soft reset command written to [`regs::SOFT_RESET`].
 pub const SOFT_RESET_COMMAND: u8 = 0xB6;
 
-impl CalibrationData {
-    /// Placeholder used until `init` reads the real values from the device.
-    pub fn new() -> Self {
-        Self::default()
-    }
+/***********************************************************************/
+/* LOCAL CONSTANTS                                                     */
+/***********************************************************************/
 
-    /// Decode the three calibration blocks exactly as Bosch's `get_calib_data`.
-    ///
-    /// `raw` is the concatenation of block 1 (`0x8A..=0xA0`), block 2
-    /// (`0xE1..=0xEE`) and block 3 (`0x00..=0x04`).
-    fn from_raw(raw: &[u8; regs::CALIBRATION_LEN]) -> Self {
-        Self {
-            par_t1: u16::from_le_bytes([raw[31], raw[32]]),
-            par_t2: i16::from_le_bytes([raw[0], raw[1]]),
-            par_t3: raw[2] as i8,
-            par_p1: u16::from_le_bytes([raw[4], raw[5]]),
-            par_p2: i16::from_le_bytes([raw[6], raw[7]]),
-            par_p3: raw[8] as i8,
-            par_p4: i16::from_le_bytes([raw[10], raw[11]]),
-            par_p5: i16::from_le_bytes([raw[12], raw[13]]),
-            par_p6: raw[15] as i8,
-            par_p7: raw[14] as i8,
-            par_p8: i16::from_le_bytes([raw[18], raw[19]]),
-            par_p9: i16::from_le_bytes([raw[20], raw[21]]),
-            par_p10: raw[22],
-            // par_h1 lives in the low nibble of 0xE2 and the whole of 0xE3,
-            // par_h2 in the high nibble of 0xE2 and the whole of 0xE1.
-            par_h1: ((raw[25] as u16) << 4) | (raw[24] as u16 & 0x0F),
-            par_h2: ((raw[23] as u16) << 4) | (raw[24] as u16 >> 4),
-            par_h3: raw[26] as i8,
-            par_h4: raw[27] as i8,
-            par_h5: raw[28] as i8,
-            par_h6: raw[29],
-            par_h7: raw[30] as i8,
-            par_gh1: raw[35] as i8,
-            par_gh2: i16::from_le_bytes([raw[33], raw[34]]),
-            par_gh3: raw[36] as i8,
-            res_heat_range: (raw[39] & 0x30) / 16,
-            res_heat_val: raw[37] as i8,
-            range_sw_err: ((raw[41] & 0xF0) as i8) / 16,
-        }
-    }
-}
+/***********************************************************************/
+/* GLOBAL VARIABLES                                                    */
+/***********************************************************************/
 
-/// BME690 driver
+/***********************************************************************/
+/* LOCAL VARIABLES                                                     */
+/***********************************************************************/
+
+/***********************************************************************/
+/* GLOBAL FUNCTIONS                                                    */
+/***********************************************************************/
 pub struct BME690<I2C: embedded_hal_async::i2c::I2c> {
     addr: u8,
     i2c: I2C,
@@ -335,91 +462,9 @@ impl<I2C: embedded_hal_async::i2c::I2c> BME690<I2C> {
     }
 }
 
-/***** Measure **********************************/
-
-/// One compensated measurement.
-///
-/// The `raw_*` accessors return the ADC values exactly as they appeared in the
-/// sensor's measurement field. The public fields hold Bosch's integer
-/// compensation results, so integer-only users never have to touch floating
-/// point; the `f32` accessors are a convenience with a single conversion at the
-/// end.
-#[derive(Debug, Clone, Copy)]
-pub struct Measurements {
-    raw_temperature: u32,
-    // raw_pressure: u32,
-    // raw_humidity: u16,
-    // raw_gas_resistance: u16,
-    // gas_range: u8,
-    /// Compensated temperature in hundredths of a degree Celsius.
-    pub temperature: i32,
-    // /// Compensated pressure in pascal.
-    // pub pressure: u32,
-    // /// Compensated relative humidity in thousandths of a percent.
-    // pub humidity: u32,
-    // /// Compensated gas resistance in ohms. Bosch's `gasm_valid` flag says
-    // /// whether this value is meaningful; the resistance also drifts and needs
-    // /// burn-in, so treat it as a relative air-quality signal, not a calibrated
-    // /// reading.
-    // pub gas_resistance: u32,
-    // /// Bosch `gasm_valid`: the gas measurement completed.
-    // pub gas_valid: bool,
-    // /// Bosch `heat_stab`: the gas heater reached its set point, so
-    // /// `gas_resistance` is trustworthy.
-    // pub heat_stable: bool,
-}
-
-impl Measurements {
-    /// Compensated temperature in degrees Celsius.
-    pub fn temperature_celsius(&self) -> f32 {
-        self.temperature as f32 / 100.0
-    }
-
-    // /// Compensated pressure in pascal.
-    // pub fn pressure_pa(&self) -> u32 {
-    //     self.pressure
-    // }
-
-    // /// Compensated pressure in hectopascal.
-    // pub fn pressure_hpa(&self) -> f32 {
-    //     self.pressure as f32 / 100.0
-    // }
-
-    // /// Compensated relative humidity in percent.
-    // pub fn humidity_percent(&self) -> f32 {
-    //     self.humidity as f32 / 1000.0
-    // }
-
-    // /// Compensated gas resistance in ohms.
-    // pub fn gas_resistance_ohms(&self) -> f32 {
-    //     self.gas_resistance as f32
-    // }
-
-    /// Raw 20-bit temperature ADC value.
-    pub fn raw_temperature(&self) -> u32 {
-        self.raw_temperature
-    }
-
-    // /// Raw 20-bit pressure ADC value.
-    // pub fn raw_pressure(&self) -> u32 {
-    //     self.raw_pressure
-    // }
-
-    // /// Raw 16-bit humidity ADC value.
-    // pub fn raw_humidity(&self) -> u16 {
-    //     self.raw_humidity
-    // }
-
-    // /// Raw 10-bit gas resistance ADC value.
-    // pub fn raw_gas_resistance(&self) -> u16 {
-    //     self.raw_gas_resistance
-    // }
-
-    // /// Gas range index (0..=15) used to interpret [`Self::raw_gas_resistance`].
-    // pub fn gas_range(&self) -> u8 {
-    //     self.gas_range
-    // }
-}
+/***********************************************************************/
+/* LOCAL FUNCTION PROTOTYPES                                           */
+/***********************************************************************/
 
 /// Decode a raw measurement field and compensate every channel.
 fn compensate_field(calib: &CalibrationData, field: &[u8; regs::FIELD_LEN]) -> Measurements {
@@ -464,28 +509,4 @@ fn calc_temperature(adc_temp: u32, calib: &CalibrationData) -> (i32, i32) {
     let temperature = ((t_fine * 5) + 128) >> 8;
 
     (t_fine, temperature)
-}
-
-/********* CALIB ***************************/
-
-/// Errors returned by the BME680 driver.
-#[derive(Debug)]
-pub enum Error<E> {
-    /// Error from the underlying I2C bus.
-    Bus(E),
-    /// The chip ID register (`0xD0`) did not read [`CHIP_ID`]. The payload is
-    /// the value that was read.
-    InvalidDevice(u8),
-    /// A measurement was requested before the calibration data had been read.
-    /// Call `init` first.
-    NotCalibrated,
-    /// The sensor did not report a new measurement within the driver's polling
-    /// limit.
-    Timeout,
-}
-
-impl<E> From<E> for Error<E> {
-    fn from(error: E) -> Self {
-        Error::Bus(error)
-    }
 }
