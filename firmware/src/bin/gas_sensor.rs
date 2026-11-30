@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use cortex_m::asm::wfi;
+// use cortex_m::asm::wfi;
 use embassy_executor::Spawner;
 use embassy_rp::{bind_interrupts, i2c, peripherals::I2C0};
 use embassy_time::Timer;
