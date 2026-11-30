@@ -29,11 +29,9 @@ struct SensorData {
 
 use embedded_graphics::{
     Drawable as _,
-    draw_target::DrawTarget,
     geometry::Dimensions as _,
     mono_font::{MonoTextStyle, ascii::FONT_6X10},
     pixelcolor::BinaryColor,
-    primitives::{Primitive as _, PrimitiveStyleBuilder, StrokeAlignment},
     text::{Alignment, Text},
 };
 use heapless::String;
@@ -47,7 +45,7 @@ use ssd1306::{
 
 use embassy_time::Timer;
 
-use ese_2026_firmware::bme690::{self, Measurements};
+use ese_2026_firmware::bme690::{self};
 
 use defmt::*;
 use defmt_rtt as _;
